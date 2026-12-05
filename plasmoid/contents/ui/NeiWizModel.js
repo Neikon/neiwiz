@@ -8,15 +8,25 @@ function clampBrightness(value) {
     return Math.max(1, Math.min(100, number));
 }
 
+function normalizeMac(mac) {
+    const clean = String(mac || "").toUpperCase().replace(/[\s:.-]/g, "");
+    return /^[0-9A-F]{12}$/.test(clean) ? clean : "";
+}
+
 function applyState(row, state) {
     if (!row || !state || row.busy) {
         return null;
+    }
+    const savedMac = normalizeMac(row.mac);
+    const receivedMac = normalizeMac(state.mac);
+    if (savedMac && receivedMac && savedMac !== receivedMac) {
+        return { online: false, on: false, brightness: 100, mac: "" };
     }
     return {
         online: state.online === true,
         on: state.on === true,
         brightness: clampBrightness(state.brightness),
-        mac: typeof state.mac === "string" ? state.mac : "",
+        mac: receivedMac ? state.mac : "",
     };
 }
 

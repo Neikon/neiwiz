@@ -16,6 +16,7 @@ for relative in [
     "plasmoid/contents/ui/main.qml",
     "plasmoid/contents/ui/FullRepresentation.qml",
     "plasmoid/contents/config/main.xml",
+    "plasmoid/contents/helper/wizhelper.py",
 ]:
     if not (root / relative).is_file():
         missing.append(relative)
@@ -52,14 +53,14 @@ for key in ("knownBulbs", "helperCommand", "helperScript"):
     if f'name="{key}"' not in config:
         sys.exit(f"Missing configuration key {key}")
 if "$HOME/.local/share" in config:
-    sys.exit("main.xml must not hardcode $HOME paths; the QML resolves XDG_DATA_HOME")
+    sys.exit("main.xml must not hardcode $HOME paths")
 
 main_qml = (root / "plasmoid" / "contents" / "ui" / "main.qml").read_text(encoding="utf-8")
 for token in ("PlasmoidItem", "compactRepresentation", "fullRepresentation"):
     if token not in main_qml:
         sys.exit(f"main.qml does not contain {token}")
-if "StandardPaths.GenericDataLocation" not in main_qml:
-    sys.exit("main.qml does not resolve the helper path with StandardPaths.GenericDataLocation")
+if 'Qt.resolvedUrl("../helper/wizhelper.py")' not in main_qml:
+    sys.exit("main.qml does not resolve the bundled helper")
 
 print("OK: plasmoid package is valid")
 PY

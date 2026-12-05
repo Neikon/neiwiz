@@ -3,7 +3,7 @@
 A Plasma 6 widget for discovering and controlling WiZ bulbs on your local
 network from the system tray: turn them on and off and adjust their brightness.
 
-It uses no daemon, systemd service, autostart entry, or listening port. The
+It uses no daemon, systemd service, autostart entry, or persistent listening port. The
 widget launches a short-lived Python helper when it needs one, and no resident
 process is left behind afterwards.
 
@@ -11,25 +11,26 @@ process is left behind afterwards.
 
 - Plasma 6 (tested on Plasma 6.7.5 on Bazzite 45).
 - Python 3.11 or newer. Tested with Python 3.14 and 3.15.
-- `uv` is recommended; without it, the installer uses `python3 -m venv`.
+- `python3` available in Plasma's `PATH`. Install `iproute2` for discovery
+  across multiple IPv4 interfaces.
 - WiZ bulbs and the computer on the same local network, with UDP 38899 allowed.
 - No `sudo` or administrator permissions required.
 
 ## Installation
 
+Install the release `.plasmoid` from **Add Widgets → Get New → Install Widget
+From Local File**. The widget includes the Python helper.
+
+From a checkout, you can build and install the same package with:
+
 ```bash
-cd neiwiz
 ./install.sh
 ```
 
-The installer is idempotent. It creates an environment in
-`${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz/venv`, installs `pywizlight`,
-copies the helper to `${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz/wizhelper.py`,
-and installs or updates the `org.neikon.neiwiz` plasmoid with `kpackagetool6`.
-
-If `pywizlight` fails with the system Python (for example, with a very new
-Python release), the installer recreates the environment with Python 3.13
-managed by `uv` and tries again. To update NeiWiz, run `./install.sh` again.
+To install a specific release archive, run
+`./install.sh path/to/neiwiz-0.2.0.plasmoid`. An update preserves the list of
+known bulbs and their custom names. Restart the Plasma shell if the widget
+was already loaded.
 
 ### Adding it to the system tray
 
@@ -80,8 +81,7 @@ Plasma (plasmashell)
              │
              │  one-shot command, exits after replying
              ▼
-${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz/venv/bin/python \
-  ${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz/wizhelper.py
+python3 <installed plasmoid>/contents/helper/wizhelper.py
     ├── discover: UDP broadcast + state query
     ├── state: query known IPs
     ├── set: on/off/brightness
@@ -94,8 +94,7 @@ WiZ bulbs (UDP 38899)
 
 The helper always writes JSON to standard output. Expected errors are returned
 as `{"ok": false, "error": "..."}` with exit code 0; an unexpected exception
-exits with code 1. The QML side treats exit code 127 as a missing Python
-environment and shows the installation help.
+exits with code 1. The QML side treats exit code 127 as a missing `python3` command and shows the Python requirement.
 
 No on/off state is stored: only the list of known bulbs (`knownBulbs`, in the
 applet configuration) and custom names
@@ -114,29 +113,22 @@ which can recreate the widget instance.
 - Try discovery manually:
 
 ```bash
-"${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz/venv/bin/python" \
-  "${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz/wizhelper.py" discover
+python3 "${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids/org.neikon.neiwiz/contents/helper/wizhelper.py" discover
 ```
 
-The helper tries the global broadcast first and, if that fails, the broadcast
-address of each local interface until it finds bulbs.
+The helper combines replies from the global broadcast and each local IPv4
+interface in one scan. It uses global broadcast alone if `ip` is unavailable.
 
 ### "NeiWiz engine is missing"
 
-The Python environment or the helper is not where the applet expects it. Run
-`./install.sh` again.
-
-### Very new Python versions
-
-`pywizlight` may fail with very new Python releases. The installer detects the
-failure and recreates the environment with Python 3.13 using `uv`. If you do not
-have `uv`, install it from <https://docs.astral.sh/uv/> and run `./install.sh`
-again.
+Check that `python3 --version` reports Python 3.11 or newer and that Plasma can
+find it in its `PATH`.
 
 ### A bulb changed IP address
 
-NeiWiz stores the MAC address and rediscovers automatically if every known IP
-fails. You can also press **Discover bulbs** in the panel.
+NeiWiz uses the MAC address to recognize a bulb after its IP changes. If a
+known bulb stops responding or a different bulb replies at its address, NeiWiz
+tries discovery automatically. You can also press **Discover bulbs** in the panel.
 
 ### The names file is corrupt
 
@@ -191,8 +183,19 @@ Main files:
 - `plasmoid/contents/ui/FullRepresentation.qml`: panel.
 - `plasmoid/contents/ui/BulbRow.qml`: bulb row.
 - `plasmoid/contents/ui/ExecRunner.qml`: bridge to the `executable` engine.
-- `helper/wizhelper.py`: discovery and control helper.
+- `plasmoid/contents/helper/wizhelper.py`: discovery and control helper.
 - `tests/test_wizhelper.py`: helper tests.
+
+## Building a release
+
+```bash
+bash scripts/package-plasmoid.sh
+```
+
+The command prints the path to `dist/neiwiz-<version>.plasmoid`. Its version
+comes from `plasmoid/metadata.json`. Install that archive in a clean Plasma
+profile before uploading it to KDE Store under **Plasma 6 Extensions →
+Plasma 6 Applets**.
 
 ## Uninstallation
 
@@ -200,8 +203,8 @@ Main files:
 ./uninstall.sh
 ```
 
-This removes the plasmoid and `${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz`, but
-preserves the applet configuration and the names in
+This removes the plasmoid and any legacy helper environment under
+`${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz`. It preserves the applet configuration and the names in
 `${XDG_CONFIG_HOME:-$HOME/.config}/neiwiz/bulb-names.json`. To also delete the
 remembered bulbs, remove the widget from the system tray and its group from
 `~/.config/plasma-org.kde.plasma.desktop-appletsrc`; to delete the names, remove

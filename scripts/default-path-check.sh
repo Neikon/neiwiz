@@ -17,10 +17,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$TMP_DATA/neiwiz/venv/bin" "$TMP_HOME/.config" "$TMP_HOME/.cache"
-ln -s "$(command -v python3)" "$TMP_DATA/neiwiz/venv/bin/python"
+mkdir -p "$TMP_HOME/.config" "$TMP_HOME/.cache"
+archive="$(bash "$ROOT/scripts/package-plasmoid.sh" "$TMP_HOME")"
+XDG_DATA_HOME="$TMP_DATA" kpackagetool6 --type Plasma/Applet \
+    --install "$archive" >/dev/null
+INSTALLED="$TMP_DATA/plasma/plasmoids/org.neikon.neiwiz"
 
-cat > "$TMP_DATA/neiwiz/wizhelper.py" <<'PY'
+cat > "$INSTALLED/contents/helper/wizhelper.py" <<'PY'
 import json
 import os
 import sys
@@ -28,11 +31,8 @@ import sys
 with open(os.environ["NEIWIZ_TEST_MARKER"], "a", encoding="utf-8") as handle:
     handle.write(" ".join(sys.argv[1:]) + "\n")
 
-print(json.dumps({"ok": True, "bulbs": []}))
+print(json.dumps({"ok": True, "names": {}}))
 PY
-
-XDG_DATA_HOME="$TMP_DATA" kpackagetool6 --type Plasma/Applet \
-    --install "$ROOT/plasmoid" >/dev/null
 
 HOME="$TMP_HOME" \
 XDG_CONFIG_HOME="$TMP_HOME/.config" \
@@ -46,7 +46,7 @@ PID=$!
 
 found=0
 for _ in $(seq 1 40); do
-    if [[ -f "$MARKER" ]] && grep -qx 'discover' "$MARKER"; then
+    if [[ -f "$MARKER" ]] && grep -qx 'names' "$MARKER"; then
         found=1
         break
     fi
@@ -54,13 +54,12 @@ for _ in $(seq 1 40); do
 done
 
 if [[ "$found" -ne 1 ]]; then
-    echo "FAIL: the helper was not run with discover; calls:" >&2
+    echo "FAIL: the bundled helper was not run at startup; calls:" >&2
+    cat "$LOG" >&2
     if [[ -f "$MARKER" ]]; then
         cat "$MARKER" >&2
-    else
-        cat "$LOG" >&2
     fi
     exit 1
 fi
 
-echo "OK: el helper por defecto se ejecuta (discover)"
+echo "OK: the archived widget runs its bundled helper without install.sh"

@@ -36,6 +36,15 @@ TestCase {
         compare(NeiWizModel.shouldApplyRefresh(3, 4), false)
     }
 
+    function test_reassigned_address_marks_saved_bulb_offline() {
+        const update = NeiWizModel.applyState(
+            {busy: false, mac: "AA:BB:CC:DD:EE:FF"},
+            {online: true, on: true, brightness: 70, mac: "112233445566"}
+        )
+        compare(update.online, false)
+        compare(update.mac, "")
+    }
+
     function test_current_refresh_is_applied() {
         compare(NeiWizModel.shouldApplyRefresh(4, 4), true)
     }

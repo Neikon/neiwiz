@@ -16,6 +16,8 @@ Item {
     property bool isOn: false
     property int brightness: 100
     property bool bulbBusy: false
+    property bool renameBusy: false
+    property bool controlsEnabled: true
 
     signal powerToggled(int index, bool on)
     signal brightnessCommitted(int index, int value)
@@ -43,7 +45,7 @@ Item {
             id: powerSwitch
 
             Layout.alignment: Qt.AlignVCenter
-            enabled: root.online && !root.bulbBusy
+            enabled: root.controlsEnabled && root.online && !root.bulbBusy
             onToggled: {
                 if (checked !== root.isOn) {
                     root.powerToggled(root.rowIndex, checked);
@@ -72,7 +74,7 @@ Item {
 
             PlasmaComponents3.Label {
                 Layout.fillWidth: true
-                text: root.online ? root.ip : root.ip + " · Offline"
+                text: root.online ? root.ip : (root.ip ? root.ip + " · Offline" : "Offline")
                 color: root.online ? Kirigami.Theme.textColor : Kirigami.Theme.negativeTextColor
                 font: Kirigami.Theme.smallFont
                 elide: Text.ElideRight
@@ -91,7 +93,7 @@ Item {
             from: 1
             to: 100
             stepSize: 1
-            enabled: root.online && root.isOn && !root.bulbBusy
+            enabled: root.controlsEnabled && root.online && root.isOn && !root.bulbBusy
             opacity: enabled ? 1 : 0.4
             onMoved: if (!brightnessSlider.pressed) commitBrightness()
             onPressedChanged: if (!brightnessSlider.pressed) commitBrightness()
@@ -122,7 +124,7 @@ Item {
             icon.name: "edit-rename"
             text: "Rename"
             display: PlasmaComponents3.AbstractButton.IconOnly
-            enabled: root.mac.length > 0
+            enabled: root.mac.length > 0 && !root.renameBusy
             opacity: enabled ? 1 : 0.4
             onClicked: root.renameRequested(root.mac, root.customName)
 

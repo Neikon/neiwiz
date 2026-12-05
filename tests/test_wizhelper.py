@@ -1,17 +1,16 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import asyncio
+from collections import deque
 import importlib.util
 import json
 import subprocess
 import threading
-import time
-from types import SimpleNamespace
 
 import pytest
 
 
-HELPER_PATH = Path(__file__).resolve().parents[1] / "helper" / "wizhelper.py"
+HELPER_PATH = Path(__file__).resolve().parents[1] / "plasmoid" / "contents" / "helper" / "wizhelper.py"
 
 
 @pytest.fixture
@@ -22,22 +21,6 @@ def helper():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-@pytest.mark.parametrize(
-    ("percent", "expected"),
-    [
-        (1, 3),
-        (50, 128),
-        (100, 255),
-        (0, 3),
-        (-10, 3),
-        (101, 255),
-        (999, 255),
-    ],
-)
-def test_percent_to_raw(helper, percent, expected):
-    assert helper.percent_to_raw(percent) == expected
 
 
 def test_parse_pilot_result_on(helper):
@@ -116,7 +99,7 @@ def test_local_broadcasts_returns_empty_when_command_fails(helper, monkeypatch):
 
 def test_query_many_marks_timeouts_offline(helper, monkeypatch):
     async def timeout(ip):
-        raise helper.WizLightTimeOutError("sin respuesta")
+        raise TimeoutError("No response")
 
     monkeypatch.setattr(helper, "query_bulb", timeout)
     result = asyncio.run(helper.query_many(["192.168.1.10"]))
@@ -127,37 +110,85 @@ def test_query_many_marks_timeouts_offline(helper, monkeypatch):
     assert result[0]["error"]
 
 
-def test_discover_uses_global_then_local_broadcast(helper, monkeypatch):
-    addresses = []
-    fake_bulb = SimpleNamespace(ip_address="192.168.1.10", mac_address="a8bb50a4f94d")
+@pytest.mark.parametrize(("ratio", "on", "brightness"), [(None, False, 25), (60, True, 70)])
+def test_dual_head_state_preserves_first_head_outside_ratio_mode(helper, monkeypatch, ratio, on, brightness):
+    async def request(ip, method, params, **kwargs):
+        if method == "getSystemConfig":
+            return {"moduleName": "ESP_DH_TEST", "mac": "aabbccddeeff"}
+        if params == {"devices": 0}:
+            return {"devices": 1, "state": False, "dimming": 25}
+        return {"state": True, "dimming": 70, "ratio": ratio}
 
-    async def fake_find(wait_time, broadcast_address):
-        addresses.append(broadcast_address)
-        if broadcast_address in ("255.255.255.255", "192.168.1.255"):
-            return []
-        return [fake_bulb]
+    monkeypatch.setattr(helper, "request_result", request)
+    state = asyncio.run(helper.query_bulb("192.168.1.10"))
+    assert state == {
+        "ip": "192.168.1.10", "online": True, "on": on,
+        "brightness": brightness, "mac": "aabbccddeeff",
+    }
 
-    async def fake_query_many(ips):
-        return [
-            {
-                "ip": ips[0],
-                "online": True,
-                "on": True,
-                "brightness": 80,
-                "mac": None,
-            }
-        ]
 
-    monkeypatch.setattr(helper, "find_wizlights", fake_find)
-    monkeypatch.setattr(helper, "query_many", fake_query_many)
+def test_discover_combines_replies_from_multiple_interfaces(helper, monkeypatch):
+    replies = deque()
+    bulbs = {
+        "255.255.255.255": ("192.168.1.10", "a8bb50a4f94d"),
+        "10.0.0.255": ("10.0.0.5", "112233445566"),
+    }
+
+    class DiscoverySocket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def sendto(self, request, destination):
+            address, port = destination
+            assert port == 38899
+            assert json.loads(request)["method"] == "registration"
+            if address == "192.168.1.255":
+                raise OSError("Interface disconnected")
+            ip, mac = bulbs[address]
+            replies.append((json.dumps({"result": {"mac": mac}}).encode(), (ip, port)))
+
+    async def receive(sock, size):
+        if not replies:
+            await asyncio.Future()
+        return replies.popleft()
+
+    async def query(ip):
+        return {"ip": ip, "online": True, "on": True, "brightness": 80, "mac": None}
+
+    async def discover():
+        monkeypatch.setattr(asyncio.get_running_loop(), "sock_recvfrom", receive)
+        return await helper.discover_bulbs()
+
+    monkeypatch.setattr(helper, "create_udp_broadcast_socket", lambda port: DiscoverySocket())
+    monkeypatch.setattr(helper, "query_bulb", query)
     monkeypatch.setattr(helper, "local_broadcasts", lambda: ["192.168.1.255", "10.0.0.255"])
+    monkeypatch.setattr(helper, "DISCOVERY_WAIT", 0.01)
 
-    result = asyncio.run(helper.discover_bulbs())
+    result = asyncio.run(discover())
 
-    assert addresses == ["255.255.255.255", "192.168.1.255", "10.0.0.255"]
-    assert len(result) == 1
-    assert result[0]["ip"] == "192.168.1.10"
-    assert result[0]["mac"] == "a8bb50a4f94d"
+    assert {item["ip"]: item["mac"] for item in result} == {
+        "192.168.1.10": "a8bb50a4f94d",
+        "10.0.0.5": "112233445566",
+    }
+    assert len(result) == 2
+
+
+def test_discover_reports_socket_failure(helper, monkeypatch, capsys):
+    def unavailable(*args, **kwargs):
+        raise OSError("Discovery socket unavailable")
+
+    monkeypatch.setattr(helper, "create_udp_broadcast_socket", unavailable)
+    monkeypatch.setattr(helper, "local_broadcasts", lambda: [])
+
+    assert helper.main(["discover"]) == 0
+
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": False,
+        "error": "Discovery socket unavailable",
+    }
 
 
 def test_main_state_outputs_json(helper, monkeypatch, capsys):
@@ -185,17 +216,17 @@ def test_main_state_outputs_json(helper, monkeypatch, capsys):
 def test_main_state_skips_invalid_saved_ips(helper, monkeypatch, capsys):
     calls = []
 
-    async def fake_query_many(ips):
-        calls.append(ips)
-        return [{"ip": ips[0], "online": True, "on": False, "brightness": 100, "mac": None}]
+    async def fake_query(ip):
+        calls.append(ip)
+        return {"ip": ip, "online": True, "on": False, "brightness": 100, "mac": None}
 
-    monkeypatch.setattr(helper, "query_many", fake_query_many)
-    code = helper.main(["state", "--ip", "not-an-ip", "--ip", "192.168.1.10"])
+    monkeypatch.setattr(helper, "query_bulb", fake_query)
+    code = helper.main(["state", "--ip", "not-an-ip", "--ip", "192.168.1.10", "--ip", "192.168.1.10"])
 
     payload = json.loads(capsys.readouterr().out)
     assert code == 0
     assert payload["ok"] is True
-    assert calls == [["192.168.1.10"]]
+    assert calls == ["192.168.1.10"]
 
 
 def test_main_state_rejects_when_all_ips_are_invalid(helper, capsys):
@@ -209,7 +240,7 @@ def test_main_state_rejects_when_all_ips_are_invalid(helper, capsys):
 def test_main_set_brightness_maps_percent(helper, monkeypatch, capsys):
     calls = []
 
-    async def fake_set(ip, action, value=None):
+    async def fake_set(ip, action, value=None, expected_mac=None):
         calls.append((ip, action, value))
         return {"ok": True, "ip": ip}
 
@@ -233,7 +264,7 @@ def test_main_rejects_invalid_ip(helper, capsys):
 def test_main_set_on_and_off_actions(helper, monkeypatch, capsys):
     calls = []
 
-    async def fake_set(ip, action, value=None):
+    async def fake_set(ip, action, value=None, expected_mac=None):
         calls.append((ip, action))
         return {"ok": True, "ip": ip}
 
@@ -243,6 +274,89 @@ def test_main_set_on_and_off_actions(helper, monkeypatch, capsys):
 
     capsys.readouterr()
     assert calls == [("192.168.1.10", "on"), ("192.168.1.10", "off")]
+
+
+@pytest.mark.parametrize(
+    ("reported_mac", "expected_success"),
+    [("AA:BB:CC:DD:EE:FF", True), ("112233445566", False), (None, False)],
+)
+def test_set_checks_bulb_identity(helper, monkeypatch, capsys, reported_mac, expected_success):
+    calls = []
+
+    async def request(ip, method, params, *, port, timeout):
+        calls.append((method, params))
+        if method == "getSystemConfig":
+            return {"mac": reported_mac}
+        return {"success": True}
+
+    monkeypatch.setattr(helper, "request_result", request)
+    assert helper.main(["set", "--ip", "192.168.1.10", "--mac", "aabbccddeeff", "--on"]) == 0
+
+    assert json.loads(capsys.readouterr().out)["ok"] is expected_success
+    expected = [("getSystemConfig", {})]
+    if expected_success:
+        expected.append(("setPilot", {"state": True}))
+    assert calls == expected
+
+
+@pytest.mark.parametrize(("value", "dimming"), [(0, 1), (50, 50), (101, 100)])
+def test_brightness_uses_percent_on_the_wire(helper, monkeypatch, value, dimming):
+    packets = []
+
+    async def request(ip, method, params, **kwargs):
+        packets.append((method, params))
+        return {"success": True}
+
+    monkeypatch.setattr(helper, "request_result", request)
+    result = asyncio.run(helper.set_bulb("192.168.1.10", "brightness", value))
+    assert result["ok"] is True
+    assert packets == [("setPilot", {"state": True, "dimming": dimming})]
+
+
+def test_queries_and_controls_a_bulb_over_udp(helper):
+    class Bulb(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+            self.state = False
+            self.dimming = 80
+            self.ignore_next_pilot = True
+
+        def datagram_received(self, packet, address):
+            command = json.loads(packet)
+            method = command["method"]
+            if method == "setPilot":
+                self.state = command["params"]["state"]
+                self.dimming = command["params"]["dimming"]
+                result = {"success": True}
+            elif method == "getPilot":
+                if self.ignore_next_pilot:
+                    self.ignore_next_pilot = False
+                    return
+                result = {"state": self.state, "dimming": self.dimming, "mac": "aabbccddeeff"}
+            else:
+                result = {"mac": "aabbccddeeff"}
+            self.transport.sendto(json.dumps({"method": method, "result": result}).encode(), address)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        try:
+            transport, _ = await loop.create_datagram_endpoint(Bulb, local_addr=("127.0.0.1", 0))
+        except PermissionError:
+            pytest.skip("UDP loopback bind is unavailable in this sandbox")
+        try:
+            port = transport.get_extra_info("sockname")[1]
+            result = await helper.set_bulb(
+                "127.0.0.1", "brightness", 47, "aabbccddeeff", port=port, timeout=0.3,
+            )
+            assert result["ok"] is True
+            assert await helper.query_bulb("127.0.0.1", port=port, timeout=0.3) == {
+                "ip": "127.0.0.1", "online": True, "on": True,
+                "brightness": 47, "mac": "aabbccddeeff",
+            }
+        finally:
+            transport.close()
+
+    asyncio.run(scenario())
 
 
 def test_main_discover_with_no_bulbs(helper, monkeypatch, capsys):
@@ -353,25 +467,39 @@ def test_main_set_name_accepts_equals_form_with_dash(helper, monkeypatch, capsys
 
 def test_set_name_keeps_both_names_when_saves_overlap(helper, tmp_path, monkeypatch):
     path = tmp_path / "names.json"
-    original_load = helper.load_names
-    start = threading.Barrier(2)
+    path.write_text("{}", encoding="utf-8")
+    original_read = helper._read_names_file
+    original_flock = helper.fcntl.flock
+    first_snapshot = threading.Event()
+    second_attempted_lock = threading.Event()
 
-    def slow_load(p=None):
-        names = original_load(p)
-        time.sleep(0.05)
+    def read_file(source):
+        names = original_read(source)
+        if not first_snapshot.is_set():
+            first_snapshot.set()
+            assert second_attempted_lock.wait(timeout=5)
         return names
 
-    monkeypatch.setattr(helper, "load_names", slow_load)
+    def observe_flock(lock, operation):
+        if first_snapshot.is_set():
+            second_attempted_lock.set()
+        return original_flock(lock, operation)
 
-    def save(mac, name):
-        start.wait(timeout=5)
-        helper.set_name(mac, name, path)
+    def save_second():
+        try:
+            return helper.set_name("112233445566", "Cocina", path)
+        finally:
+            second_attempted_lock.set()
+
+    monkeypatch.setattr(helper, "_read_names_file", read_file)
+    monkeypatch.setattr(helper.fcntl, "flock", observe_flock)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(save, "AABBCCDDEEFF", "Despacho")
-        second = pool.submit(save, "112233445566", "Cocina")
-        first.result(timeout=5)
-        second.result(timeout=5)
+        first = pool.submit(helper.set_name, "AABBCCDDEEFF", "Despacho", path)
+        assert first_snapshot.wait(timeout=5)
+        second = pool.submit(save_second)
+        assert first.result(timeout=5)["ok"]
+        assert second.result(timeout=5)["ok"]
 
     assert helper.load_names(path) == {
         "aabbccddeeff": "Despacho",

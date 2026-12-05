@@ -10,6 +10,7 @@ PlasmaExtras.Representation {
 
     property ListModel bulbsModel
     property bool busy: false
+    property bool controlsEnabled: true
     property string lastError: ""
     property bool anyOn: false
     property int onCount: 0
@@ -175,6 +176,8 @@ PlasmaExtras.Representation {
                     isOn: model.on
                     brightness: model.brightness
                     bulbBusy: model.busy
+                    renameBusy: model.renameBusy === true
+                    controlsEnabled: root.controlsEnabled
 
                     onPowerToggled: function(index, on) {
                         root.powerToggled(index, on);
@@ -198,7 +201,7 @@ PlasmaExtras.Representation {
                 ? "NeiWiz engine is missing"
                 : (root.lastError.length > 0 ? "Update failed" : "No bulbs found")
             explanation: root.helperMissing
-                ? "Run install.sh in the project folder to install the Python helper."
+                ? "Install Python 3.11 or newer, with python3 available in PATH."
                 : (root.lastError.length > 0
                     ? root.lastError
                     : "Check that the bulbs are powered on and on the same network, then try again.")

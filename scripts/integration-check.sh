@@ -2,8 +2,6 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/neiwiz"
-
 for script in install.sh uninstall.sh; do
     if [[ ! -f "$ROOT/$script" ]]; then
         echo "FAIL: missing $script" >&2
@@ -14,7 +12,7 @@ done
 
 bash "$ROOT/install.sh"
 
-json="$("$DATA_DIR/venv/bin/python" "$DATA_DIR/wizhelper.py" discover)"
+json="$(python3 "$ROOT/plasmoid/contents/helper/wizhelper.py" discover)"
 printf '%s\n' "$json" | python3 -c '
 import json
 import sys

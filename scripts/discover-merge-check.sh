@@ -18,16 +18,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$TMP_DATA/neiwiz/venv/bin" "$TMP_HOME/.config" "$TMP_HOME/.cache"
-ln -s "$(command -v python3)" "$TMP_DATA/neiwiz/venv/bin/python"
+mkdir -p "$TMP_HOME/.config" "$TMP_HOME/.cache"
+archive="$(bash "$ROOT/scripts/package-plasmoid.sh" "$TMP_HOME")"
+XDG_DATA_HOME="$TMP_DATA" kpackagetool6 --type Plasma/Applet \
+    --install "$archive" >/dev/null
+INSTALLED="$TMP_DATA/plasma/plasmoids/org.neikon.neiwiz"
 
-if ! XDG_DATA_HOME="$TMP_DATA" kpackagetool6 --type Plasma/Applet \
-    --upgrade "$ROOT/plasmoid" >/dev/null 2>&1; then
-    XDG_DATA_HOME="$TMP_DATA" kpackagetool6 --type Plasma/Applet \
-        --install "$ROOT/plasmoid" >/dev/null
-fi
+# Start the saved-state refresh in the test copy, even in a headless Qt session.
+sed -i '/^    ExecRunner {/i\    Timer { interval: 400; running: true; onTriggered: root.refreshState() }' \
+    "$INSTALLED/contents/ui/main.qml"
 
-cat > "$TMP_DATA/neiwiz/wizhelper.py" <<'PY'
+cat > "$INSTALLED/contents/helper/wizhelper.py" <<'PY'
 import json
 import os
 import sys
@@ -48,10 +49,17 @@ if command == "state":
         },
         {
             "ip": "192.168.1.228",
-            "online": False,
+            "online": True,
             "on": False,
             "brightness": 100,
-            "mac": "cc408560da2c",
+            "mac": "112233445566",
+        },
+        {
+            "ip": "192.168.1.230",
+            "online": True,
+            "on": False,
+            "brightness": 100,
+            "mac": "a1b2c3d4e5f6",
         },
     ]}))
 elif command == "discover":
@@ -70,9 +78,23 @@ elif command == "discover":
             "brightness": 100,
             "mac": "cc408560da2c",
         },
+        {
+            "ip": "192.168.1.228",
+            "online": True,
+            "on": False,
+            "brightness": 100,
+            "mac": "112233445566",
+        },
+        {
+            "ip": "192.168.1.230",
+            "online": True,
+            "on": False,
+            "brightness": 100,
+            "mac": "a1b2c3d4e5f6",
+        },
     ]}))
 else:
-    print(json.dumps({"ok": True}))
+    print(json.dumps({"ok": True, "names": {}}))
 PY
 
 cat > "$CONFIG" <<'INI'
@@ -81,7 +103,7 @@ immutability=1
 plugin=org.neikon.neiwiz
 
 [Applets][4][Configuration][General]
-knownBulbs=[{"ip":"192.168.1.149","mac":"444f8e318dc4"},{"ip":"192.168.1.228","mac":"cc408560da2c"}]
+knownBulbs=[{"ip":"192.168.1.149","mac":"444f8e318dc4"},{"ip":"192.168.1.228","mac":"cc408560da2c"},{"ip":"192.168.1.230","mac":"aabbccddeeff"}]
 INI
 
 HOME="$TMP_HOME" \
@@ -124,22 +146,21 @@ if ! grep -q '^discover$' "$MARKER"; then
     exit 1
 fi
 
-if [[ "$known" != *"444f8e318dc4"* ]]; then
-    echo "FAIL: discovery removed the online bulb 444F8E318DC4" >&2
-    echo "knownBulbs=$known" >&2
-    exit 1
-fi
+python3 - "$known" <<'PY'
+import json
+import sys
 
-if [[ "$known" != *"192.168.1.229"* ]]; then
-    echo "FAIL: discovery did not update the moved bulb to 192.168.1.229" >&2
-    echo "knownBulbs=$known" >&2
-    exit 1
-fi
+expected = {
+    "444f8e318dc4": "192.168.1.149",
+    "cc408560da2c": "192.168.1.229",
+    "112233445566": "192.168.1.228",
+    "a1b2c3d4e5f6": "192.168.1.230",
+    "aabbccddeeff": "",
+}
+entries = json.loads(sys.argv[1] or "[]")
+actual = {entry["mac"]: entry["ip"] for entry in entries}
+if actual != expected or len(entries) != len(expected):
+    sys.exit(f"FAIL: discovery did not preserve and remap bulbs by MAC: {entries}")
+PY
 
-if [[ "$known" == *"192.168.1.228"* ]]; then
-    echo "FAIL: discovery kept the stale address 192.168.1.228" >&2
-    echo "knownBulbs=$known" >&2
-    exit 1
-fi
-
-echo "OK: discovery re-maps a bulb whose IP changed"
+echo "OK: discovery remaps reused IPs and preserves offline bulbs"
