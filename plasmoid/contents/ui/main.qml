@@ -11,18 +11,19 @@ import "NeiWizModel.js" as NeiWizModel
 PlasmoidItem {
     id: root
 
-    readonly property string dataHome:
-        toLocalPath(StandardPaths.writableLocation(StandardPaths.GenericDataLocation))
-    readonly property string defaultHelperCommand:
-        dataHome + "/neiwiz/venv/bin/python"
+    readonly property string defaultHelperCommand: "python3"
     readonly property string defaultHelperScript:
-        dataHome + "/neiwiz/wizhelper.py"
+        toLocalPath(Qt.resolvedUrl("../helper/wizhelper.py"))
 
     property ListModel bulbsModel: ListModel {}
     property var customNames: ({})
     property var changedNameKeys: ({})
-    property var nameSaveVersions: ({})
+    property var pendingNameSaves: ({})
+    property int namesLoadVersion: 0
     property bool busy: false
+    property bool discovering: false
+    property bool discoveryPending: false
+    property int pendingControls: 0
     property bool ready: false
     property bool autoDiscoverTried: false
     property int onCount: 0
@@ -30,7 +31,6 @@ PlasmoidItem {
     property bool allOffline: false
     property bool anyOffline: false
     property string lastError: ""
-    property int stateGeneration: 0
 
     Plasmoid.icon: root.anyOn ? "flashlight-on-symbolic" : "flashlight-off-symbolic"
     Plasmoid.status: PlasmaCore.Types.ActiveStatus
@@ -81,12 +81,8 @@ PlasmoidItem {
             + (args ? " " + args : "");
     }
 
-    function normalizeMac(mac) {
-        return String(mac || "").toUpperCase().replace(/[^0-9A-F]/g, "");
-    }
-
     function customNameFor(mac) {
-        const clean = normalizeMac(mac);
+        const clean = NeiWizModel.normalizeMac(mac);
         if (clean.length === 0 || !customNames || typeof customNames !== "object") {
             return "";
         }
@@ -99,8 +95,8 @@ PlasmoidItem {
         if (custom.length > 0) {
             return custom;
         }
-        const clean = normalizeMac(mac);
-        if (clean.length >= 4) {
+        const clean = NeiWizModel.normalizeMac(mac);
+        if (clean) {
             return "Bulb " + clean.slice(-4);
         }
         const octets = String(ip || "").split(".");
@@ -108,7 +104,11 @@ PlasmoidItem {
     }
 
     function loadCustomNames() {
+        const version = ++namesLoadVersion;
         execRunner.run(helperCommandLine("names"), function(stdout, stderr, exitCode) {
+            if (version !== namesLoadVersion) {
+                return;
+            }
             const payload = parsePayload(stdout, stderr, exitCode);
             if (!payload) {
                 return;
@@ -121,7 +121,7 @@ PlasmoidItem {
                     if (typeof parsed[key] !== "string") {
                         continue;
                     }
-                    const clean = normalizeMac(key);
+                    const clean = NeiWizModel.normalizeMac(key);
                     const name = parsed[key].trim();
                     if (clean.length > 0 && name.length > 0) {
                         names[clean] = name;
@@ -145,23 +145,18 @@ PlasmoidItem {
             const item = bulbsModel.get(i);
             bulbsModel.setProperty(i, "customName", customNameFor(item.mac));
             bulbsModel.setProperty(i, "name", bulbName(item.mac, item.ip));
+            bulbsModel.setProperty(i, "renameBusy", pendingNameSaves[NeiWizModel.normalizeMac(item.mac)] === true);
         }
     }
 
     function renameBulb(mac, name) {
-        const key = normalizeMac(mac);
-        if (key.length === 0) {
+        const key = NeiWizModel.normalizeMac(mac);
+        if (!key || pendingNameSaves[key]) {
             return;
         }
 
-        const previous = customNames;
-        const hadPrevious = Object.prototype.hasOwnProperty.call(previous, key);
-        const previousName = hadPrevious ? previous[key] : "";
-        const version = (nameSaveVersions[key] || 0) + 1;
-        const next = {};
-        for (const existing in customNames) {
-            next[existing] = customNames[existing];
-        }
+        const previousName = customNames[key];
+        const next = Object.assign({}, customNames);
         const trimmed = String(name || "").trim();
         if (trimmed.length > 0) {
             next[key] = trimmed;
@@ -169,7 +164,7 @@ PlasmoidItem {
             delete next[key];
         }
 
-        nameSaveVersions[key] = version;
+        pendingNameSaves[key] = true;
         changedNameKeys[key] = true;
         customNames = next;
         updateModelNames();
@@ -180,27 +175,35 @@ PlasmoidItem {
             "--mac " + shellQuote(key) + " --name=" + shellQuote(trimmed)
         );
         execRunner.run(command, function(stdout, stderr, exitCode) {
-            const previousError = lastError;
+            delete pendingNameSaves[key];
             const payload = parsePayload(stdout, stderr, exitCode);
-            if (nameSaveVersions[key] !== version) {
-                lastError = previousError;
-                return;
-            }
             if (!payload) {
-                const reverted = {};
-                for (const existing in customNames) {
-                    if (existing !== key) {
-                        reverted[existing] = customNames[existing];
-                    }
-                }
-                if (hadPrevious) {
+                const reverted = Object.assign({}, customNames);
+                if (previousName === undefined) {
+                    delete reverted[key];
+                } else {
                     reverted[key] = previousName;
                 }
                 customNames = reverted;
-                updateModelNames();
                 delete changedNameKeys[key];
                 loadCustomNames();
             }
+            updateModelNames();
+        });
+    }
+
+    function appendBulb(ip, mac, state) {
+        bulbsModel.append({
+            ip: ip,
+            mac: mac,
+            name: bulbName(mac, ip),
+            customName: customNameFor(mac),
+            online: state ? state.online === true : false,
+            on: state ? state.on === true : false,
+            brightness: state ? NeiWizModel.clampBrightness(state.brightness) : 100,
+            busy: false,
+            renameBusy: pendingNameSaves[NeiWizModel.normalizeMac(mac)] === true,
+            revision: 0,
         });
     }
 
@@ -218,19 +221,13 @@ PlasmoidItem {
         bulbsModel.clear();
         for (let i = 0; i < entries.length; ++i) {
             const entry = entries[i];
-            if (!entry || typeof entry.ip !== "string" || entry.ip.length === 0) {
+            if (!entry || typeof entry.ip !== "string") {
                 continue;
             }
-            bulbsModel.append({
-                ip: entry.ip,
-                mac: typeof entry.mac === "string" ? entry.mac : "",
-                name: bulbName(entry.mac, entry.ip),
-                customName: customNameFor(entry.mac),
-                online: false,
-                on: false,
-                brightness: 100,
-                busy: false,
-            });
+            const mac = typeof entry.mac === "string" ? entry.mac : "";
+            if (entry.ip || NeiWizModel.normalizeMac(mac)) {
+                appendBulb(entry.ip, mac, null);
+            }
         }
         recompute();
     }
@@ -272,7 +269,7 @@ PlasmoidItem {
 
     function parsePayload(stdout, stderr, exitCode) {
         if (exitCode === 127) {
-            lastError = "The NeiWiz Python engine is missing. Run install.sh.";
+            lastError = "The NeiWiz Python engine is missing. Install Python 3.11 or newer.";
             return null;
         }
         if (exitCode !== 0) {
@@ -305,7 +302,8 @@ PlasmoidItem {
         }
     }
 
-    function applyStates(bulbs) {
+    function applyStates(bulbs, revisions) {
+        let learnedMac = false;
         const states = Array.isArray(bulbs) ? bulbs : [];
         for (let i = 0; i < states.length; ++i) {
             const state = states[i];
@@ -317,6 +315,9 @@ PlasmoidItem {
                 continue;
             }
             const item = bulbsModel.get(index);
+            if (!NeiWizModel.shouldApplyRefresh(revisions[state.ip], item.revision)) {
+                continue;
+            }
             const update = NeiWizModel.applyState(item, state);
             if (!update) {
                 continue;
@@ -324,42 +325,46 @@ PlasmoidItem {
             bulbsModel.setProperty(index, "online", update.online);
             bulbsModel.setProperty(index, "on", update.on);
             bulbsModel.setProperty(index, "brightness", update.brightness);
-            if (update.mac.length > 0) {
+            if (update.mac && !NeiWizModel.normalizeMac(item.mac)) {
                 bulbsModel.setProperty(index, "mac", update.mac);
-                bulbsModel.setProperty(index, "customName", customNameFor(update.mac));
-                bulbsModel.setProperty(index, "name", bulbName(update.mac, state.ip));
+                learnedMac = true;
             }
+        }
+        if (learnedMac) {
+            updateModelNames();
+            saveKnownBulbs();
         }
         recompute();
     }
 
     function refreshState() {
-        if (busy) {
-            return;
-        }
-        if (bulbsModel.count === 0) {
-            discover();
+        if (busy || discoveryPending) {
             return;
         }
 
         const ipArguments = [];
+        const revisions = Object.create(null);
         for (let i = 0; i < bulbsModel.count; ++i) {
-            ipArguments.push("--ip " + shellQuote(bulbsModel.get(i).ip));
+            const item = bulbsModel.get(i);
+            if (item.ip) {
+                ipArguments.push("--ip " + shellQuote(item.ip));
+                revisions[item.ip] = item.revision;
+            }
+        }
+        if (ipArguments.length === 0) {
+            discover();
+            return;
         }
 
-        const generation = stateGeneration;
         busy = true;
         lastError = "";
         execRunner.run(helperCommandLine("state", ipArguments.join(" ")), function(stdout, stderr, exitCode) {
             busy = false;
-            if (!NeiWizModel.shouldApplyRefresh(generation, stateGeneration)) {
-                return;
-            }
             const payload = parsePayload(stdout, stderr, exitCode);
             if (!payload) {
                 return;
             }
-            applyStates(payload.bulbs || []);
+            applyStates(payload.bulbs, revisions);
             if (anyOffline && !autoDiscoverTried) {
                 autoDiscoverTried = true;
                 discover();
@@ -371,11 +376,18 @@ PlasmoidItem {
         if (busy) {
             return;
         }
+        if (pendingControls > 0) {
+            discoveryPending = true;
+            return;
+        }
 
+        discoveryPending = false;
+        discovering = true;
         busy = true;
         lastError = "";
         execRunner.run(helperCommandLine("discover"), function(stdout, stderr, exitCode) {
             busy = false;
+            discovering = false;
             const payload = parsePayload(stdout, stderr, exitCode);
             if (!payload) {
                 return;
@@ -383,59 +395,43 @@ PlasmoidItem {
 
             const bulbs = Array.isArray(payload.bulbs) ? payload.bulbs : [];
             const previous = [];
+            const previousMacByIp = Object.create(null);
             for (let i = 0; i < bulbsModel.count; ++i) {
                 const item = bulbsModel.get(i);
                 previous.push({ ip: item.ip, mac: item.mac || "" });
+                if (item.ip) {
+                    previousMacByIp[item.ip] = item.mac;
+                }
             }
 
-            const discoveredMacs = {};
-            const discoveredIps = {};
-            for (let i = 0; i < bulbs.length; ++i) {
-                const bulb = bulbs[i];
-                if (!bulb || typeof bulb.ip !== "string") {
-                    continue;
-                }
-                const clean = normalizeMac(bulb.mac);
-                if (clean.length > 0) {
-                    discoveredMacs[clean] = true;
-                }
-                discoveredIps[bulb.ip] = true;
-            }
-
+            const discoveredMacs = Object.create(null);
+            const discoveredIps = Object.create(null);
             bulbsModel.clear();
             for (let i = 0; i < bulbs.length; ++i) {
                 const bulb = bulbs[i];
-                if (!bulb || typeof bulb.ip !== "string") {
+                if (!bulb || typeof bulb.ip !== "string" || !bulb.ip || discoveredIps[bulb.ip]) {
                     continue;
                 }
-                bulbsModel.append({
-                    ip: bulb.ip,
-                    mac: typeof bulb.mac === "string" ? bulb.mac : "",
-                    name: bulbName(bulb.mac, bulb.ip),
-                    customName: customNameFor(bulb.mac),
-                    online: bulb.online === true,
-                    on: bulb.on === true,
-                    brightness: NeiWizModel.clampBrightness(bulb.brightness),
-                    busy: false,
-                });
+                const mac = NeiWizModel.normalizeMac(bulb.mac) ? bulb.mac : (previousMacByIp[bulb.ip] || "");
+                const key = NeiWizModel.normalizeMac(mac);
+                if (key) {
+                    if (discoveredMacs[key]) {
+                        continue;
+                    }
+                    discoveredMacs[key] = true;
+                }
+                discoveredIps[bulb.ip] = true;
+                appendBulb(bulb.ip, mac, bulb);
             }
 
             for (let i = 0; i < previous.length; ++i) {
                 const entry = previous[i];
-                const clean = normalizeMac(entry.mac);
-                if ((clean.length > 0 && discoveredMacs[clean]) || discoveredIps[entry.ip]) {
+                const key = NeiWizModel.normalizeMac(entry.mac);
+                const addressTaken = discoveredIps[entry.ip];
+                if (key ? discoveredMacs[key] : addressTaken) {
                     continue;
                 }
-                bulbsModel.append({
-                    ip: entry.ip,
-                    mac: entry.mac,
-                    name: bulbName(entry.mac, entry.ip),
-                    customName: customNameFor(entry.mac),
-                    online: false,
-                    on: false,
-                    brightness: 100,
-                    busy: false,
-                });
+                appendBulb(addressTaken ? "" : entry.ip, entry.mac, null);
             }
 
             saveKnownBulbs();
@@ -444,73 +440,48 @@ PlasmoidItem {
     }
 
     function togglePower(index, on) {
-        if (index < 0 || index >= bulbsModel.count) {
-            return;
-        }
-        const item = bulbsModel.get(index);
-        if (item.busy) {
-            return;
-        }
-        ++stateGeneration;
-        lastError = "";
-
-        const ip = item.ip;
-        const previous = item.on;
-        bulbsModel.setProperty(index, "busy", true);
-        bulbsModel.setProperty(index, "on", on);
-        recompute();
-
-        const command = helperCommandLine(
-            "set",
-            "--ip " + shellQuote(ip) + (on ? " --on" : " --off")
-        );
-        execRunner.run(command, function(stdout, stderr, exitCode) {
-            const payload = parsePayload(stdout, stderr, exitCode);
-            const current = indexOfIp(ip);
-            if (current < 0) {
-                return;
-            }
-            if (!payload) {
-                bulbsModel.setProperty(current, "on", previous);
-            }
-            bulbsModel.setProperty(current, "busy", false);
-            ++stateGeneration;
-            recompute();
-        });
+        runBulbCommand(index, "on", on, on ? "--on" : "--off");
     }
 
     function setBrightness(index, pct) {
-        if (index < 0 || index >= bulbsModel.count) {
+        const value = NeiWizModel.clampBrightness(pct);
+        runBulbCommand(index, "brightness", value, "--brightness " + value);
+    }
+
+    function runBulbCommand(index, role, value, args) {
+        if (discovering || discoveryPending || index < 0 || index >= bulbsModel.count) {
             return;
         }
         const item = bulbsModel.get(index);
-        if (item.busy || !item.online || !item.on) {
+        if (item.busy || !item.online || !item.ip || (role === "brightness" && !item.on)) {
             return;
         }
-        ++stateGeneration;
+        ++pendingControls;
         lastError = "";
 
         const ip = item.ip;
-        const previous = item.brightness;
-        const value = NeiWizModel.clampBrightness(pct);
-        bulbsModel.setProperty(index, "brightness", value);
+        const mac = NeiWizModel.normalizeMac(item.mac);
+        const identity = mac ? " --mac " + shellQuote(mac) : "";
+        const previous = item[role];
+        bulbsModel.setProperty(index, "revision", item.revision + 1);
+        bulbsModel.setProperty(index, role, value);
         bulbsModel.setProperty(index, "busy", true);
+        recompute();
 
-        const command = helperCommandLine(
-            "set",
-            "--ip " + shellQuote(ip) + " --brightness " + value
-        );
+        const command = helperCommandLine("set", "--ip " + shellQuote(ip) + identity + " " + args);
         execRunner.run(command, function(stdout, stderr, exitCode) {
             const payload = parsePayload(stdout, stderr, exitCode);
-            const current = indexOfIp(ip);
-            if (current < 0) {
-                return;
-            }
+            // Discovery waits for pending commands, so the row stays at this index.
             if (!payload) {
-                bulbsModel.setProperty(current, "brightness", previous);
+                bulbsModel.setProperty(index, role, previous);
             }
-            bulbsModel.setProperty(current, "busy", false);
-            ++stateGeneration;
+            bulbsModel.setProperty(index, "revision", bulbsModel.get(index).revision + 1);
+            bulbsModel.setProperty(index, "busy", false);
+            --pendingControls;
+            recompute();
+            if (pendingControls === 0 && discoveryPending) {
+                discover();
+            }
         });
     }
 
@@ -556,7 +527,8 @@ PlasmoidItem {
         Layout.minimumHeight: Kirigami.Units.gridUnit * 12
 
         bulbsModel: root.bulbsModel
-        busy: root.busy
+        busy: root.busy || root.discoveryPending
+        controlsEnabled: !root.discovering && !root.discoveryPending
         lastError: root.lastError
         anyOn: root.anyOn
         onCount: root.onCount

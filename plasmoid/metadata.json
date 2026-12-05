@@ -9,7 +9,9 @@
     "Id": "org.neikon.neiwiz",
     "License": "MIT",
     "Name": "NeiWiz",
-    "Version": "0.1.0"
+    "Version": "0.2.0",
+    "Website": "https://github.com/Neikon/neiwiz",
+    "BugReportUrl": "https://github.com/Neikon/neiwiz/issues"
   },
   "X-Plasma-API-Minimum-Version": "6.0",
   "X-Plasma-NotificationArea": "true",

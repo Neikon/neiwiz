@@ -14,24 +14,22 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
-import pywizlight
-from pywizlight import PilotBuilder, bulb, wizlight as WizLight
-from pywizlight.discovery import find_wizlights
-from pywizlight.exceptions import WizLightTimeOutError
-
-
-# pywizlight reads this module-level timeout when it waits for a bulb reply.
-# The default (13 s) would keep the applet's one-shot helper alive too long.
-bulb.TIMEOUT = 2.0
-
+PORT = 38899
 BULB_TIMEOUT = 2.5
 DISCOVERY_WAIT = 2.0
-DISCOVERY_TIMEOUT = 4.0
 GLOBAL_BROADCAST = "255.255.255.255"
+REGISTER_MESSAGE = json.dumps({
+    "method": "registration",
+    "params": {
+        "phoneMac": "AAAAAAAAAAAA", "register": False, "phoneIp": "1.2.3.4", "id": "1",
+    },
+}).encode("utf-8")
 
 MAC_RE = re.compile(r"[0-9a-fA-F]{12}")
 INET_RE = re.compile(r"\binet\s+(\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})\b")
@@ -127,18 +125,12 @@ def set_name(mac: str, name: str, path: Path | None = None) -> dict[str, Any]:
     return {"ok": True, "names": names}
 
 
-def percent_to_raw(percent: int) -> int:
-    """Map a 1..100 brightness percentage to the WiZ 1..255 raw range."""
-    value = max(1, min(100, int(percent)))
-    return max(1, min(255, (value * 255 + 50) // 100))
-
-
 def parse_pilot_result(result: dict[str, Any] | None) -> dict[str, Any]:
-    """Normalize a pywizlight getPilot response for the applet contract."""
+    """Normalize a WiZ getPilot response for the applet contract."""
     data = result or {}
     try:
         brightness = int(data.get("dimming", 100))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         brightness = 100
     brightness = max(1, min(100, brightness))
     return {
@@ -181,23 +173,51 @@ def _error_text(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
-async def _close(bulb_instance: Any) -> None:
-    try:
-        await bulb_instance.async_close()
-    except Exception:
-        pass
+async def request_result(
+    ip: str, method: str, params: dict[str, Any], *, port: int, timeout: float
+) -> dict[str, Any]:
+    """Send a UDP request and retry once if the first response is lost."""
+    loop = asyncio.get_running_loop()
+    request = json.dumps({"method": method, "params": params}).encode("utf-8")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        await loop.sock_connect(sock, (ip, port))
+        for delay in (timeout * 0.375, timeout * 0.625):
+            await loop.sock_sendall(sock, request)
+            deadline = loop.time() + delay
+            try:
+                async with asyncio.timeout_at(deadline):
+                    while loop.time() < deadline:
+                        packet = await loop.sock_recv(sock, 4096)
+                        try:
+                            reply = json.loads(packet)
+                        except ValueError:
+                            continue
+                        if not isinstance(reply, dict) or reply.get("method") != method:
+                            continue
+                        if "error" in reply:
+                            error = reply["error"]
+                            message = error.get("message") if isinstance(error, dict) else None
+                            raise ValueError(message or str(error))
+                        result = reply.get("result")
+                        if isinstance(result, dict):
+                            return result
+            except TimeoutError:
+                continue
+    raise TimeoutError(f"No response to {method}")
 
 
-async def query_bulb(ip: str) -> dict[str, Any]:
+async def query_bulb(ip: str, *, port: int = PORT, timeout: float = BULB_TIMEOUT) -> dict[str, Any]:
     """Query one bulb and always return an applet-friendly state row."""
-    device = WizLight(ip)
     try:
-        states = await asyncio.wait_for(device.updateState(), timeout=BULB_TIMEOUT)
-        state = states[0] if states else None
-        if state is None:
-            raise WizLightTimeOutError("empty response")
-        return {"ip": ip, "online": True, **parse_pilot_result(state.pilotResult)}
-    except Exception as exc:
+        pilot, config = await asyncio.gather(
+            request_result(ip, "getPilot", {}, port=port, timeout=timeout),
+            request_result(ip, "getSystemConfig", {}, port=port, timeout=timeout),
+            return_exceptions=True,
+        )
+        if isinstance(pilot, BaseException):
+            raise pilot
+    except (OSError, ValueError) as exc:
         return {
             "ip": ip,
             "online": False,
@@ -206,8 +226,18 @@ async def query_bulb(ip: str) -> dict[str, Any]:
             "mac": None,
             "error": _error_text(exc),
         }
-    finally:
-        await _close(device)
+    config = config if isinstance(config, dict) else {}
+    mac = safe_mac(pilot.get("mac")) or safe_mac(config.get("mac"))
+    if "DH" in str(config.get("moduleName", "")).upper() and pilot.get("ratio") is None:
+        try:
+            first_head = await request_result(ip, "getPilot", {"devices": 0}, port=port, timeout=timeout)
+            if type(first_head.get("devices")) is int and first_head["devices"] == 1:
+                pilot = first_head
+        except (OSError, ValueError):
+            pass
+    state = parse_pilot_result(pilot)
+    state["mac"] = state["mac"] or mac
+    return {"ip": ip, "online": True, **state}
 
 
 async def query_many(ips: list[str]) -> list[dict[str, Any]]:
@@ -239,68 +269,95 @@ async def query_many(ips: list[str]) -> list[dict[str, Any]]:
     return bulbs
 
 
-async def _find_on(address: str) -> list[Any]:
+def create_udp_broadcast_socket(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        return await asyncio.wait_for(
-            find_wizlights(wait_time=DISCOVERY_WAIT, broadcast_address=address),
-            timeout=DISCOVERY_TIMEOUT,
-        )
-    except Exception:
-        return []
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind(("", port))
+        sock.setblocking(False)
+    except OSError:
+        sock.close()
+        raise
+    return sock
 
 
 async def discover_bulbs() -> list[dict[str, Any]]:
-    """Broadcast for bulbs, then read their current state."""
-    addresses = [GLOBAL_BROADCAST]
-    for address in local_broadcasts():
-        if address not in addresses:
-            addresses.append(address)
+    """Broadcast on all interfaces in one window, then query the replies."""
+    addresses = dict.fromkeys([GLOBAL_BROADCAST, *local_broadcasts()])
+    found: dict[str, str] = {}
+    loop = asyncio.get_running_loop()
+    sent = False
+    send_error = None
+    with create_udp_broadcast_socket(PORT) as sock:
+        # Retry each broadcast once within the discovery window.
+        for _ in range(2):
+            for address in addresses:
+                try:
+                    sock.sendto(REGISTER_MESSAGE, (address, PORT))
+                    sent = True
+                except OSError as exc:
+                    send_error = exc
 
-    discovered: list[Any] = []
-    for address in addresses:
-        discovered = await _find_on(address)
-        if discovered:
-            break
+            try:
+                deadline = loop.time() + DISCOVERY_WAIT / 2
+                async with asyncio.timeout_at(deadline):
+                    while loop.time() < deadline:
+                        data, (address, _) = await loop.sock_recvfrom(sock, 4096)
+                        try:
+                            reply = json.loads(data)
+                        except ValueError:
+                            continue
+                        result = reply.get("result") if isinstance(reply, dict) else None
+                        mac = safe_mac(result.get("mac")) if isinstance(result, dict) else None
+                        if mac is not None:
+                            found[address] = mac
+            except TimeoutError:
+                pass
 
-    by_ip: dict[str, Any] = {}
-    for found in discovered:
-        ip = safe_ip(getattr(found, "ip_address", None))
-        if ip is not None and ip not in by_ip:
-            by_ip[ip] = found
+    if not sent and send_error is not None:
+        raise send_error
 
-    if not by_ip:
-        return []
-
-    states = await query_many(list(by_ip))
+    states = await query_many(list(found))
     for state in states:
-        bulb_info = by_ip.get(state["ip"])
-        if bulb_info is not None and not state.get("mac"):
-            state["mac"] = safe_mac(getattr(bulb_info, "mac_address", None))
+        if not state.get("mac"):
+            state["mac"] = found.get(state["ip"])
     return states
 
 
-async def set_bulb(ip: str, action: str, value: int | None = None) -> dict[str, Any]:
-    """Send one power or brightness command to a bulb."""
-    device = WizLight(ip)
+async def set_bulb(
+    ip: str,
+    action: str,
+    value: int | None = None,
+    expected_mac: str | None = None,
+    *,
+    port: int = PORT,
+    timeout: float = BULB_TIMEOUT,
+) -> dict[str, Any]:
+    """Verify the identity when provided and send a power or brightness command."""
+    if action not in ("on", "off", "brightness"):
+        return {"ok": False, "error": f"unknown action: {action}"}
+    params: dict[str, Any] = {"state": action != "off"}
+    if action == "brightness":
+        if value is None:
+            return {"ok": False, "error": "missing brightness value"}
+        params["dimming"] = max(1, min(100, value))
+
     try:
-        if action == "on":
-            await asyncio.wait_for(device.turn_on(), timeout=BULB_TIMEOUT)
-        elif action == "off":
-            await asyncio.wait_for(device.turn_off(), timeout=BULB_TIMEOUT)
-        elif action == "brightness":
-            if value is None:
-                return {"ok": False, "error": "missing brightness value"}
-            raw = percent_to_raw(value)
-            await asyncio.wait_for(
-                device.turn_on(PilotBuilder(brightness=raw)), timeout=BULB_TIMEOUT
-            )
-        else:
-            return {"ok": False, "error": f"unknown action: {action}"}
+        if expected_mac is not None:
+            mac = safe_mac(expected_mac)
+            if mac is None:
+                return {"ok": False, "error": "invalid MAC address"}
+            config = await request_result(ip, "getSystemConfig", {}, port=port, timeout=timeout)
+            if safe_mac(config.get("mac")) != mac:
+                return {"ok": False, "error": "Could not verify the bulb at this address. Run Discover bulbs."}
+
+        result = await request_result(ip, "setPilot", params, port=port, timeout=timeout)
+        if result.get("success") is False:
+            return {"ok": False, "error": "The bulb rejected the command."}
         return {"ok": True, "ip": ip}
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         return {"ok": False, "error": _error_text(exc)}
-    finally:
-        await _close(device)
 
 
 def _emit(payload: dict[str, Any], exit_code: int = 0) -> int:
@@ -310,6 +367,9 @@ def _emit(payload: dict[str, Any], exit_code: int = 0) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the helper CLI and print exactly one JSON object on stdout."""
+    if sys.version_info < (3, 11):
+        return _emit({"ok": False, "error": "NeiWiz requires Python 3.11 or newer."})
+
     parser = argparse.ArgumentParser(prog="wizhelper")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -325,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
 
     set_parser = commands.add_parser("set", help="turn on, turn off or dim")
     set_parser.add_argument("--ip", required=True)
+    set_parser.add_argument("--mac", help="verify the bulb's identity before sending the command")
     action = set_parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--on", action="store_true")
     action.add_argument("--off", action="store_true")
@@ -334,7 +395,11 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "discover":
-            return _emit({"ok": True, "bulbs": asyncio.run(discover_bulbs())})
+            try:
+                bulbs = asyncio.run(discover_bulbs())
+            except OSError as exc:
+                return _emit({"ok": False, "error": _error_text(exc)})
+            return _emit({"ok": True, "bulbs": bulbs})
 
         if args.command == "names":
             return _emit({"ok": True, "names": load_names()})
@@ -343,14 +408,10 @@ def main(argv: list[str] | None = None) -> int:
             return _emit(set_name(args.mac, args.name))
 
         if args.command == "state":
-            ips: list[str] = []
-            for value in args.ips:
-                ip = safe_ip(value)
-                if ip is not None and ip not in ips:
-                    ips.append(ip)
-            if not ips:
+            bulbs = asyncio.run(query_many(args.ips))
+            if not bulbs:
                 return _emit({"ok": False, "error": "invalid IP address"})
-            return _emit({"ok": True, "bulbs": asyncio.run(query_many(ips))})
+            return _emit({"ok": True, "bulbs": bulbs})
 
         ip = safe_ip(args.ip)
         if ip is None:
@@ -363,10 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             action_name, value = "brightness", args.brightness
 
-        result = asyncio.run(set_bulb(ip, action_name, value))
-        if not isinstance(result, dict):
-            result = {"ok": True, "ip": ip}
-        return _emit(result)
+        return _emit(asyncio.run(set_bulb(ip, action_name, value, args.mac)))
     except Exception as exc:
         return _emit({"ok": False, "error": _error_text(exc)}, exit_code=1)
 

@@ -54,4 +54,14 @@ TestCase {
         verify(slider)
         compare(slider.Accessible.name, "Brightness of Bulb EEFF")
     }
+
+    function test_pending_rename_disables_rename_button() {
+        const row = createTemporaryObject(rowComponent, testCase)
+        const button = findChild(row, "renameButton")
+        verify(button.enabled)
+        row.renameBusy = true
+        verify(!button.enabled)
+        row.renameBusy = false
+        verify(button.enabled)
+    }
 }
