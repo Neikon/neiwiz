@@ -1,1 +1,35 @@
+# Development dependencies for tests.
+#
+# PySide6 is intentionally NOT a pip requirement.
+#
+# PyPI's PySide6 wheels bundle their own Qt build, which does not export
+# Qt_6.11_PRIVATE_API. The KDE QML modules used by the QML tests (Kirigami,
+# Plasma components) need that private API, so a pip install fails at test
+# time with errors like:
+#
+#   module "org.kde.kirigami" is not installed
+#   libKirigamiplugin.so: version `Qt_6.11_PRIVATE_API' not found
+#
+# The QML tests need the distro build of PySide6, built against the same Qt as
+# the system. On Fedora/Bazzite that is python3-pyside6 + python3-shiboken6
+# (6.11.2, Qt 6.11.2 on Bazzite 45).
+#
+# Preferred setup (system-wide, survives venv rebuilds; needs reboot):
+#
+#   rpm-ostree install python3-pyside6
+#
+# Without layering, the current .venv holds the distro build copied out of the
+# RPMs. To recreate it (adjust python3.15 to the venv's Python version):
+#
+#   dnf download --arch x86_64 python3-pyside6 python3-shiboken6
+#   rpm2cpio python3-pyside6-*.x86_64.rpm | cpio -idm
+#   rpm2cpio python3-shiboken6-*.x86_64.rpm | cpio -idm
+#   cp -a usr/lib/python3.15/site-packages/{PySide6,shiboken6} \
+#       .venv/lib/python3.15/site-packages/
+#   cp -a usr/lib64/libshiboken6* usr/lib64/libpyside6* \
+#       .venv/lib/python3.15/site-packages/
+#
+# scripts/qml-test.sh recognizes that layout: it prefers .venv/bin/python3
+# when PySide6 imports there, and adds the venv's site-packages to
+# LD_LIBRARY_PATH so the shiboken/PySide6 shared libraries are found.
 pytest>=8
