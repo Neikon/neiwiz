@@ -330,12 +330,47 @@ def test_brightness_uses_percent_on_the_wire(helper, monkeypatch, value, dimming
     assert packets == [("setPilot", {"state": True, "dimming": dimming})]
 
 
+@pytest.mark.parametrize(("value", "temp"), [(1000, 2200), (2700, 2700), (9000, 6500)])
+def test_temperature_uses_kelvin_on_the_wire(helper, monkeypatch, value, temp):
+    packets = []
+
+    async def request(ip, method, params, **kwargs):
+        packets.append((method, params))
+        return {"success": True}
+
+    monkeypatch.setattr(helper, "request_result", request)
+    result = asyncio.run(helper.set_bulb("192.168.1.10", "temperature", value))
+    assert result["ok"] is True
+    assert packets == [("setPilot", {"state": True, "temp": temp})]
+
+
+def test_temperature_requires_a_value(helper):
+    result = asyncio.run(helper.set_bulb("192.168.1.10", "temperature"))
+    assert result == {"ok": False, "error": "missing temperature value"}
+
+
+def test_main_set_temperature_maps_kelvin(helper, monkeypatch, capsys):
+    calls = []
+
+    async def fake_set(ip, action, value=None, expected_mac=None):
+        calls.append((ip, action, value))
+        return {"ok": True, "ip": ip}
+
+    monkeypatch.setattr(helper, "set_bulb", fake_set)
+    code = helper.main(["set", "--ip", "192.168.1.10", "--temperature", "2700"])
+
+    capsys.readouterr()
+    assert code == 0
+    assert calls == [("192.168.1.10", "temperature", 2700)]
+
+
 def test_queries_and_controls_a_bulb_over_udp(helper):
     class Bulb(asyncio.DatagramProtocol):
         def connection_made(self, transport):
             self.transport = transport
             self.state = False
             self.dimming = 80
+            self.temperature = 4000
             self.ignore_next_pilot = True
 
         def datagram_received(self, packet, address):
@@ -343,13 +378,21 @@ def test_queries_and_controls_a_bulb_over_udp(helper):
             method = command["method"]
             if method == "setPilot":
                 self.state = command["params"]["state"]
-                self.dimming = command["params"]["dimming"]
+                if "dimming" in command["params"]:
+                    self.dimming = command["params"]["dimming"]
+                if "temp" in command["params"]:
+                    self.temperature = command["params"]["temp"]
                 result = {"success": True}
             elif method == "getPilot":
                 if self.ignore_next_pilot:
                     self.ignore_next_pilot = False
                     return
-                result = {"state": self.state, "dimming": self.dimming, "mac": "aabbccddeeff"}
+                result = {
+                    "state": self.state,
+                    "dimming": self.dimming,
+                    "temp": self.temperature,
+                    "mac": "aabbccddeeff",
+                }
             else:
                 result = {"mac": "aabbccddeeff"}
             self.transport.sendto(json.dumps({"method": method, "result": result}).encode(), address)
@@ -368,7 +411,15 @@ def test_queries_and_controls_a_bulb_over_udp(helper):
             assert result["ok"] is True
             assert await helper.query_bulb("127.0.0.1", port=port, timeout=0.3) == {
                 "ip": "127.0.0.1", "online": True, "on": True,
-                "brightness": 47, "temperature": None, "mac": "aabbccddeeff",
+                "brightness": 47, "temperature": 4000, "mac": "aabbccddeeff",
+            }
+            result = await helper.set_bulb(
+                "127.0.0.1", "temperature", 2700, "aabbccddeeff", port=port, timeout=0.3,
+            )
+            assert result["ok"] is True
+            assert await helper.query_bulb("127.0.0.1", port=port, timeout=0.3) == {
+                "ip": "127.0.0.1", "online": True, "on": True,
+                "brightness": 47, "temperature": 2700, "mac": "aabbccddeeff",
             }
         finally:
             transport.close()

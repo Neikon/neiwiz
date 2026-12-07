@@ -350,14 +350,21 @@ async def set_bulb(
     port: int = PORT,
     timeout: float = BULB_TIMEOUT,
 ) -> dict[str, Any]:
-    """Verify the identity when provided and send a power or brightness command."""
-    if action not in ("on", "off", "brightness"):
+    """Verify the identity when provided and send a power, brightness or temperature command."""
+    if action not in ("on", "off", "brightness", "temperature"):
         return {"ok": False, "error": f"unknown action: {action}"}
     params: dict[str, Any] = {"state": action != "off"}
     if action == "brightness":
         if value is None:
             return {"ok": False, "error": "missing brightness value"}
         params["dimming"] = max(1, min(100, value))
+    elif action == "temperature":
+        if value is None:
+            return {"ok": False, "error": "missing temperature value"}
+        kelvin = clamp_temperature(value)
+        if kelvin is None:
+            return {"ok": False, "error": "invalid temperature value"}
+        params["temp"] = kelvin
 
     try:
         if expected_mac is not None:
@@ -399,13 +406,14 @@ def main(argv: list[str] | None = None) -> int:
     state_parser = commands.add_parser("state", help="query known bulbs")
     state_parser.add_argument("--ip", action="append", required=True, dest="ips")
 
-    set_parser = commands.add_parser("set", help="turn on, turn off or dim")
+    set_parser = commands.add_parser("set", help="turn on, turn off, dim or set temperature")
     set_parser.add_argument("--ip", required=True)
     set_parser.add_argument("--mac", help="verify the bulb's identity before sending the command")
     action = set_parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--on", action="store_true")
     action.add_argument("--off", action="store_true")
     action.add_argument("--brightness", type=int)
+    action.add_argument("--temperature", type=int)
 
     args = parser.parse_args(argv)
 
@@ -437,6 +445,8 @@ def main(argv: list[str] | None = None) -> int:
             action_name, value = "on", None
         elif args.off:
             action_name, value = "off", None
+        elif args.temperature is not None:
+            action_name, value = "temperature", args.temperature
         else:
             action_name, value = "brightness", args.brightness
 
