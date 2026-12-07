@@ -127,6 +127,47 @@ def test_query_many_marks_timeouts_offline(helper, monkeypatch):
     assert result[0]["error"]
 
 
+def test_missing_temp_falls_back_to_the_model_cct_range(helper, monkeypatch):
+    async def request(ip, method, params, **kwargs):
+        if method == "getPilot":
+            return {"state": True, "dimming": 100, "sceneId": 6, "mac": "aabbccddeeff"}
+        if method == "getModelConfig":
+            return {"cctRange": [2700, 2700, 6500, 6500], "lightType": 2}
+        return {"moduleName": "ESP24_SHTWW_01"}
+
+    monkeypatch.setattr(helper, "request_result", request)
+    state = asyncio.run(helper.query_bulb("192.168.1.10"))
+    assert state["temperature"] == 2700
+
+
+def test_model_without_a_cct_range_is_unsupported(helper, monkeypatch):
+    async def request(ip, method, params, **kwargs):
+        if method == "getPilot":
+            return {"state": True, "dimming": 100, "mac": "aabbccddeeff"}
+        if method == "getModelConfig":
+            return {"cctRange": [2700, 2700, 2700, 2700], "lightType": 0}
+        return {"moduleName": "ESP_FIXED_WHITE"}
+
+    monkeypatch.setattr(helper, "request_result", request)
+    state = asyncio.run(helper.query_bulb("192.168.1.10"))
+    assert state["temperature"] is None
+
+
+def test_reported_temp_skips_the_model_query(helper, monkeypatch):
+    methods = []
+
+    async def request(ip, method, params, **kwargs):
+        methods.append(method)
+        if method == "getPilot":
+            return {"state": True, "dimming": 100, "temp": 3000, "mac": "aabbccddeeff"}
+        return {}
+
+    monkeypatch.setattr(helper, "request_result", request)
+    state = asyncio.run(helper.query_bulb("192.168.1.10"))
+    assert state["temperature"] == 3000
+    assert "getModelConfig" not in methods
+
+
 @pytest.mark.parametrize(("ratio", "on", "brightness"), [(None, False, 25), (60, True, 70)])
 def test_dual_head_state_preserves_first_head_outside_ratio_mode(helper, monkeypatch, ratio, on, brightness):
     async def request(ip, method, params, **kwargs):

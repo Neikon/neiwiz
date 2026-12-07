@@ -54,8 +54,9 @@ kpackagetool6 --type Plasma/Applet --list | grep org.neikon.neiwiz
 - The thermometer button expands a color-temperature control inside the row:
   a 2200–6500 K slider and the **Warm**, **Neutral** and **Cool** presets
   (2700, 4000 and 6500 K). The slider sends on release, presets on click, and
-  only one row is expanded at a time. Bulbs that do not report a temperature
-  keep the button hidden.
+  only one row is expanded at a time. Bulbs that cannot vary their color
+  temperature keep the button hidden; if the current scene hides the value,
+  the control starts at the warm end of the bulb's range.
 - The pencil button renames a bulb. The name is stored only in NeiWiz, keyed by
   the bulb's MAC address in
   `${XDG_CONFIG_HOME:-$HOME/.config}/neiwiz/bulb-names.json`; it is not written

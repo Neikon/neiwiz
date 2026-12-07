@@ -138,6 +138,17 @@ def clamp_temperature(value: object) -> int | None:
     return max(TEMP_MIN, min(TEMP_MAX, kelvin))
 
 
+def cct_temperature(model: dict[str, Any]) -> int | None:
+    """Return the warm end of a model's CCT range, or None when it cannot vary."""
+    cct = model.get("cctRange")
+    if not isinstance(cct, list) or len(cct) < 3:
+        return None
+    low, high = cct[0], cct[2]
+    if not isinstance(low, int) or not isinstance(high, int) or high <= low:
+        return None
+    return clamp_temperature(low)
+
+
 def parse_pilot_result(result: dict[str, Any] | None) -> dict[str, Any]:
     """Normalize a WiZ getPilot response for the applet contract."""
     data = result or {}
@@ -251,6 +262,13 @@ async def query_bulb(ip: str, *, port: int = PORT, timeout: float = BULB_TIMEOUT
         except (OSError, ValueError):
             pass
     state = parse_pilot_result(pilot)
+    if state["temperature"] is None:
+        # Scenes and color modes omit temp, so ask the model if it can vary CCT.
+        try:
+            model = await request_result(ip, "getModelConfig", {}, port=port, timeout=timeout)
+        except (OSError, ValueError):
+            model = {}
+        state["temperature"] = cct_temperature(model)
     state["mac"] = state["mac"] or mac
     return {"ip": ip, "online": True, **state}
 
