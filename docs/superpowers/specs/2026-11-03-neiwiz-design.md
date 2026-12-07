@@ -149,7 +149,8 @@ applet, la siguiente apertura vuelve a descubrir, pero los nombres se conservan.
 - Nombre visible: **NeiWiz**.
 - ID: `org.neikon.neiwiz`.
 - Categoría de bandeja: Hardware.
-- Iconos: `flashlight-on-symbolic` / `flashlight-off-symbolic`.
+- Iconos: bombilla propia en la bandeja (`contents/icons/neiwiz-bulb-on.svg` /
+  `neiwiz-bulb-off.svg`); `games-hint-symbolic` para el listado de widgets.
 - Sin control global.
 - Renombrado local por MAC; no se escribe en la bombilla.
 - Licencia MIT.
