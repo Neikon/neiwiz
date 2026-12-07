@@ -11,15 +11,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_release_contains_a_standalone_helper(tmp_path):
+    source_metadata = json.loads((ROOT / "plasmoid" / "metadata.json").read_text(encoding="utf-8"))
+    version = source_metadata["KPlugin"]["Version"]
     archive = Path(subprocess.check_output(
         ["bash", str(ROOT / "scripts/package-plasmoid.sh"), str(tmp_path)],
         text=True,
     ).strip())
-    assert archive.name == "neiwiz-0.2.0.plasmoid"
+    assert archive.name == f"neiwiz-{version}.plasmoid"
     with ZipFile(archive) as package:
         metadata = json.loads(package.read("metadata.json"))
         assert metadata["KPlugin"]["Id"] == "org.neikon.neiwiz"
-        assert metadata["KPlugin"]["Version"] == "0.2.0"
+        assert metadata["KPlugin"]["Version"] == version
         assert package.read("LICENSE") == (ROOT / "LICENSE").read_bytes()
         assert "contents/ui/main.qml" in package.namelist()
         assert not any("__pycache__" in name for name in package.namelist())
