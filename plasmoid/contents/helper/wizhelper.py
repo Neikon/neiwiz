@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 
 PORT = 38899
+TEMP_MIN = 2200
+TEMP_MAX = 6500
 BULB_TIMEOUT = 2.5
 DISCOVERY_WAIT = 2.0
 GLOBAL_BROADCAST = "255.255.255.255"
@@ -125,6 +127,17 @@ def set_name(mac: str, name: str, path: Path | None = None) -> dict[str, Any]:
     return {"ok": True, "names": names}
 
 
+def clamp_temperature(value: object) -> int | None:
+    """Return a valid Kelvin value, or None when the bulb has no temperature."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        kelvin = int(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(TEMP_MIN, min(TEMP_MAX, kelvin))
+
+
 def parse_pilot_result(result: dict[str, Any] | None) -> dict[str, Any]:
     """Normalize a WiZ getPilot response for the applet contract."""
     data = result or {}
@@ -136,6 +149,7 @@ def parse_pilot_result(result: dict[str, Any] | None) -> dict[str, Any]:
     return {
         "on": bool(data.get("state", False)),
         "brightness": brightness,
+        "temperature": clamp_temperature(data.get("temp")),
         "mac": safe_mac(data.get("mac")),
     }
 
@@ -223,6 +237,7 @@ async def query_bulb(ip: str, *, port: int = PORT, timeout: float = BULB_TIMEOUT
             "online": False,
             "on": False,
             "brightness": 100,
+            "temperature": None,
             "mac": None,
             "error": _error_text(exc),
         }
@@ -260,6 +275,7 @@ async def query_many(ips: list[str]) -> list[dict[str, Any]]:
                     "online": False,
                     "on": False,
                     "brightness": 100,
+                    "temperature": None,
                     "mac": None,
                     "error": _error_text(result),
                 }

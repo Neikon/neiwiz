@@ -25,14 +25,15 @@ def helper():
 
 def test_parse_pilot_result_on(helper):
     assert helper.parse_pilot_result(
-        {"state": True, "dimming": 42, "mac": "a8bb50a4f94d"}
-    ) == {"on": True, "brightness": 42, "mac": "a8bb50a4f94d"}
+        {"state": True, "dimming": 42, "temp": 2700, "mac": "a8bb50a4f94d"}
+    ) == {"on": True, "brightness": 42, "temperature": 2700, "mac": "a8bb50a4f94d"}
 
 
 def test_parse_pilot_result_off_with_zero_dimming(helper):
     assert helper.parse_pilot_result({"state": False, "dimming": 0}) == {
         "on": False,
         "brightness": 1,
+        "temperature": None,
         "mac": None,
     }
 
@@ -41,6 +42,7 @@ def test_parse_pilot_result_missing_dimming_defaults_to_100(helper):
     assert helper.parse_pilot_result({"state": True}) == {
         "on": True,
         "brightness": 100,
+        "temperature": None,
         "mac": None,
     }
 
@@ -49,8 +51,23 @@ def test_parse_pilot_result_none_is_off(helper):
     assert helper.parse_pilot_result(None) == {
         "on": False,
         "brightness": 100,
+        "temperature": None,
         "mac": None,
     }
+
+
+def test_clamp_temperature_rejects_unsupported_values(helper):
+    assert helper.clamp_temperature(None) is None
+    assert helper.clamp_temperature("warm") is None
+    assert helper.clamp_temperature(True) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(1000, 2200), (2200, 2200), (2700, 2700), (6500, 6500), (9000, 6500), ("3000", 3000)],
+)
+def test_clamp_temperature_clamps_to_wiz_range(helper, value, expected):
+    assert helper.clamp_temperature(value) == expected
 
 
 def test_safe_ip_accepts_ipv4(helper):
@@ -123,7 +140,7 @@ def test_dual_head_state_preserves_first_head_outside_ratio_mode(helper, monkeyp
     state = asyncio.run(helper.query_bulb("192.168.1.10"))
     assert state == {
         "ip": "192.168.1.10", "online": True, "on": on,
-        "brightness": brightness, "mac": "aabbccddeeff",
+        "brightness": brightness, "temperature": None, "mac": "aabbccddeeff",
     }
 
 
@@ -351,7 +368,7 @@ def test_queries_and_controls_a_bulb_over_udp(helper):
             assert result["ok"] is True
             assert await helper.query_bulb("127.0.0.1", port=port, timeout=0.3) == {
                 "ip": "127.0.0.1", "online": True, "on": True,
-                "brightness": 47, "mac": "aabbccddeeff",
+                "brightness": 47, "temperature": None, "mac": "aabbccddeeff",
             }
         finally:
             transport.close()
