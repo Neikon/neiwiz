@@ -29,7 +29,7 @@ From a checkout, you can build and install the same package with:
 ```
 
 To install a specific release archive, run
-`./install.sh path/to/neiwiz-0.2.0.plasmoid`. An update preserves the list of
+`./install.sh path/to/neiwiz-0.3.0.plasmoid`. An update preserves the list of
 known bulbs and their custom names. Restart the Plasma shell if the widget
 was already loaded.
 
