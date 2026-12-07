@@ -6,6 +6,7 @@ TestCase {
     name: "BulbRow"
     id: testCase
     when: windowShown
+    visible: true
 
     Component {
         id: rowComponent
@@ -20,6 +21,8 @@ TestCase {
 
     Component { id: spyComponent; SignalSpy { signalName: "renameRequested" } }
     Component { id: brightnessSpyComponent; SignalSpy { signalName: "brightnessCommitted" } }
+    Component { id: temperatureSpyComponent; SignalSpy { signalName: "temperatureCommitted" } }
+    Component { id: temperatureToggleSpyComponent; SignalSpy { signalName: "temperatureToggleRequested" } }
 
     function test_rename_button_emits_mac() {
         let row = createTemporaryObject(rowComponent, testCase)
@@ -63,5 +66,60 @@ TestCase {
         verify(!button.enabled)
         row.renameBusy = false
         verify(button.enabled)
+    }
+
+    function test_temperature_button_hidden_without_support() {
+        const row = createTemporaryObject(rowComponent, testCase)
+        compare(findChild(row, "temperatureButton").visible, false)
+    }
+
+    function test_temperature_button_asks_for_toggle() {
+        const row = createTemporaryObject(rowComponent, testCase,
+            {temperature: 2700, isOn: true})
+        const button = findChild(row, "temperatureButton")
+        verify(button.visible)
+        const spy = temperatureToggleSpyComponent.createObject(testCase, {target: row})
+        button.clicked()
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "aabbccddeeff")
+    }
+
+    function test_temperature_slider_commits_on_release() {
+        const row = createTemporaryObject(rowComponent, testCase,
+            {temperature: 2700, temperatureExpanded: true, isOn: true})
+        const slider = findChild(row, "temperatureSlider")
+        verify(slider)
+        const spy = temperatureSpyComponent.createObject(testCase, {target: row})
+        slider.value = 4000
+        slider.moved()
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], 3)
+        compare(spy.signalArguments[0][1], 4000)
+    }
+
+    function test_temperature_preset_commits_once() {
+        const row = createTemporaryObject(rowComponent, testCase,
+            {temperature: 4000, temperatureExpanded: true, isOn: true})
+        const warm = findChild(row, "temperaturePreset2700")
+        verify(warm)
+        const spy = temperatureSpyComponent.createObject(testCase, {target: row})
+        warm.clicked()
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], 3)
+        compare(spy.signalArguments[0][1], 2700)
+    }
+
+    function test_temperature_slider_has_accessible_name() {
+        const row = createTemporaryObject(rowComponent, testCase,
+            {temperature: 2700, temperatureExpanded: true, isOn: true})
+        compare(findChild(row, "temperatureSlider").Accessible.name,
+            "Color temperature of Bulb EEFF")
+    }
+
+    function test_temperature_section_hidden_when_off() {
+        const row = createTemporaryObject(rowComponent, testCase,
+            {temperature: 2700, temperatureExpanded: true, isOn: false})
+        compare(findChild(row, "temperatureSection").visible, false)
+        compare(findChild(row, "temperatureButton").enabled, false)
     }
 }
