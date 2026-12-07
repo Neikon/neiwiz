@@ -210,7 +210,7 @@ PlasmaExtras.Representation {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
             visible: root.bulbsModel.count === 0 && !root.busy
-            iconName: root.helperMissing ? "dialog-error-symbolic" : "flashlight-off-symbolic"
+            iconName: root.helperMissing ? "dialog-error-symbolic" : "games-hint-symbolic"
             text: root.helperMissing
                 ? "NeiWiz engine is missing"
                 : (root.lastError.length > 0 ? "Update failed" : "No bulbs found")

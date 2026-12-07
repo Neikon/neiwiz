@@ -5,7 +5,7 @@
     "Category": "Hardware",
     "Description": "Discover and control WiZ bulbs from the Plasma system tray",
     "EnabledByDefault": true,
-    "Icon": "flashlight-on-symbolic",
+    "Icon": "games-hint-symbolic",
     "Id": "org.neikon.neiwiz",
     "License": "MIT",
     "Name": "NeiWiz",

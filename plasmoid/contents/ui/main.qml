@@ -14,6 +14,8 @@ PlasmoidItem {
     readonly property string defaultHelperCommand: "python3"
     readonly property string defaultHelperScript:
         toLocalPath(Qt.resolvedUrl("../helper/wizhelper.py"))
+    readonly property url bulbOnIcon: Qt.resolvedUrl("../icons/neiwiz-bulb-on.svg")
+    readonly property url bulbOffIcon: Qt.resolvedUrl("../icons/neiwiz-bulb-off.svg")
 
     property ListModel bulbsModel: ListModel {}
     property var customNames: ({})
@@ -32,7 +34,7 @@ PlasmoidItem {
     property bool anyOffline: false
     property string lastError: ""
 
-    Plasmoid.icon: root.anyOn ? "flashlight-on-symbolic" : "flashlight-off-symbolic"
+    Plasmoid.icon: "games-hint-symbolic"
     Plasmoid.status: PlasmaCore.Types.ActiveStatus
     toolTipMainText: "NeiWiz"
     toolTipSubText: root.bulbsModel.count === 0
@@ -536,7 +538,9 @@ PlasmoidItem {
 
         Kirigami.Icon {
             anchors.fill: parent
-            source: Plasmoid.icon
+            source: root.anyOn ? root.bulbOnIcon : root.bulbOffIcon
+            isMask: true
+            color: Kirigami.Theme.textColor
             active: compact.containsMouse
         }
     }
