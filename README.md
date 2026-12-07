@@ -8,6 +8,8 @@ It uses no daemon, systemd service, autostart entry, or persistent listening por
 widget launches a short-lived Python helper when it needs one, and no resident
 process is left behind afterwards.
 
+![NeiWiz panel with the color temperature control expanded](dist/neiwiz-0.3.0-preview.png)
+
 ## Requirements
 
 - Plasma 6 (tested on Plasma 6.7.5 on Bazzite 45).

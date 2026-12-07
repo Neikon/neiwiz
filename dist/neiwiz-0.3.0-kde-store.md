@@ -5,7 +5,7 @@
 - License: MIT
 - Source: https://github.com/Neikon/neiwiz
 - Package: neiwiz-0.3.0.plasmoid
-- Preview: neiwiz-0.2.0-preview.png
+- Preview: neiwiz-0.3.0-preview.png
 
 ## Description
 
