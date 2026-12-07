@@ -499,7 +499,14 @@ PlasmoidItem {
     onExpandedChanged: function(expanded) {
         if (expanded && ready) {
             autoDiscoverTried = false;
+            resetTemperatureExpansion();
             refreshState();
+        }
+    }
+
+    function resetTemperatureExpansion() {
+        if (fullRepresentationItem) {
+            fullRepresentationItem.expandedTempMac = "";
         }
     }
 
@@ -509,6 +516,7 @@ PlasmoidItem {
         ready = true;
         if (expanded) {
             autoDiscoverTried = false;
+            resetTemperatureExpansion();
             refreshState();
         }
     }
