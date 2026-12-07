@@ -23,6 +23,7 @@ PlasmaExtras.Representation {
     signal discoverRequested()
     signal powerToggled(int index, bool on)
     signal brightnessChanged(int index, int value)
+    signal temperatureChanged(int index, int value)
     signal renameRequested(string mac, string name)
 
     function openRenameDialog(mac, currentName) {

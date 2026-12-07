@@ -43,9 +43,34 @@ TestCase {
         )
         compare(update.online, false)
         compare(update.mac, "")
+        compare(update.temperature, 0)
     }
 
     function test_current_refresh_is_applied() {
         compare(NeiWizModel.shouldApplyRefresh(4, 4), true)
+    }
+
+    function test_temperature_is_clamped() {
+        compare(NeiWizModel.clampTemperature(null), 0)
+        compare(NeiWizModel.clampTemperature("nope"), 0)
+        compare(NeiWizModel.clampTemperature(1000), 2200)
+        compare(NeiWizModel.clampTemperature(2700), 2700)
+        compare(NeiWizModel.clampTemperature(9000), 6500)
+    }
+
+    function test_state_carries_temperature() {
+        const update = NeiWizModel.applyState(
+            {busy: false},
+            {online: true, on: true, brightness: 80, temperature: 3000}
+        )
+        compare(update.temperature, 3000)
+    }
+
+    function test_missing_temperature_means_unsupported() {
+        const update = NeiWizModel.applyState(
+            {busy: false},
+            {online: true, on: true, brightness: 80}
+        )
+        compare(update.temperature, 0)
     }
 }

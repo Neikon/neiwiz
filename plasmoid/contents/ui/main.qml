@@ -201,6 +201,7 @@ PlasmoidItem {
             online: state ? state.online === true : false,
             on: state ? state.on === true : false,
             brightness: state ? NeiWizModel.clampBrightness(state.brightness) : 100,
+            temperature: state ? NeiWizModel.clampTemperature(state.temperature) : 0,
             busy: false,
             renameBusy: pendingNameSaves[NeiWizModel.normalizeMac(mac)] === true,
             revision: 0,
@@ -325,6 +326,7 @@ PlasmoidItem {
             bulbsModel.setProperty(index, "online", update.online);
             bulbsModel.setProperty(index, "on", update.on);
             bulbsModel.setProperty(index, "brightness", update.brightness);
+            bulbsModel.setProperty(index, "temperature", update.temperature);
             if (update.mac && !NeiWizModel.normalizeMac(item.mac)) {
                 bulbsModel.setProperty(index, "mac", update.mac);
                 learnedMac = true;
@@ -448,12 +450,21 @@ PlasmoidItem {
         runBulbCommand(index, "brightness", value, "--brightness " + value);
     }
 
+    function setTemperature(index, kelvin) {
+        const value = NeiWizModel.clampTemperature(kelvin);
+        if (value === 0) {
+            return;
+        }
+        runBulbCommand(index, "temperature", value, "--temperature " + value);
+    }
+
     function runBulbCommand(index, role, value, args) {
         if (discovering || discoveryPending || index < 0 || index >= bulbsModel.count) {
             return;
         }
         const item = bulbsModel.get(index);
-        if (item.busy || !item.online || !item.ip || (role === "brightness" && !item.on)) {
+        if (item.busy || !item.online || !item.ip
+                || ((role === "brightness" || role === "temperature") && !item.on)) {
             return;
         }
         ++pendingControls;
@@ -544,6 +555,9 @@ PlasmoidItem {
         }
         onBrightnessChanged: function(index, value) {
             root.setBrightness(index, value);
+        }
+        onTemperatureChanged: function(index, value) {
+            root.setTemperature(index, value);
         }
         onRenameRequested: function(mac, name) {
             root.renameBulb(mac, name);
