@@ -16,6 +16,7 @@ PlasmaExtras.Representation {
     property int onCount: 0
     property bool allOffline: false
     property string renameMac: ""
+    property string expandedTempMac: ""
 
     readonly property bool helperMissing: lastError.indexOf("engine is missing") >= 0
 
@@ -30,6 +31,10 @@ PlasmaExtras.Representation {
         renameMac = mac;
         renameField.text = String(currentName || "");
         renameDialog.open();
+    }
+
+    function toggleTemperatureExpansion(mac) {
+        expandedTempMac = (mac.length > 0 && expandedTempMac !== mac) ? mac : "";
     }
 
     collapseMarginsHint: true
@@ -176,6 +181,8 @@ PlasmaExtras.Representation {
                     online: model.online
                     isOn: model.on
                     brightness: model.brightness
+                    temperature: model.temperature
+                    temperatureExpanded: model.mac.length > 0 && root.expandedTempMac === model.mac
                     bulbBusy: model.busy
                     renameBusy: model.renameBusy === true
                     controlsEnabled: root.controlsEnabled
@@ -185,6 +192,12 @@ PlasmaExtras.Representation {
                     }
                     onBrightnessCommitted: function(index, value) {
                         root.brightnessChanged(index, value);
+                    }
+                    onTemperatureToggleRequested: function(mac) {
+                        root.toggleTemperatureExpansion(mac);
+                    }
+                    onTemperatureCommitted: function(index, value) {
+                        root.temperatureChanged(index, value);
                     }
                     onRenameRequested: function(index, currentName) {
                         root.openRenameDialog(index, currentName);

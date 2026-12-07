@@ -1,7 +1,8 @@
 # NeiWiz
 
 A Plasma 6 widget for discovering and controlling WiZ bulbs on your local
-network from the system tray: turn them on and off and adjust their brightness.
+network from the system tray: turn them on and off, adjust their brightness and
+set a warm-to-cool color temperature.
 
 It uses no daemon, systemd service, autostart entry, or persistent listening port. The
 widget launches a short-lived Python helper when it needs one, and no resident
@@ -50,6 +51,11 @@ kpackagetool6 --type Plasma/Applet --list | grep org.neikon.neiwiz
 - The switch turns a bulb on or off.
 - The slider adjusts brightness. Dragging sends the value on release;
   keyboard and mouse-wheel changes are sent immediately.
+- The thermometer button expands a color-temperature control inside the row:
+  a 2200–6500 K slider and the **Warm**, **Neutral** and **Cool** presets
+  (2700, 4000 and 6500 K). The slider sends on release, presets on click, and
+  only one row is expanded at a time. Bulbs that do not report a temperature
+  keep the button hidden.
 - The pencil button renames a bulb. The name is stored only in NeiWiz, keyed by
   the bulb's MAC address in
   `${XDG_CONFIG_HOME:-$HOME/.config}/neiwiz/bulb-names.json`; it is not written
@@ -84,7 +90,7 @@ Plasma (plasmashell)
 python3 <installed plasmoid>/contents/helper/wizhelper.py
     ├── discover: UDP broadcast + state query
     ├── state: query known IPs
-    ├── set: on/off/brightness
+    ├── set: on/off/brightness/temperature
     ├── names: read custom names
     └── set-name: save or clear a name
              │

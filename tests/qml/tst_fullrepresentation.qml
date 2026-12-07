@@ -19,6 +19,7 @@ TestCase {
                     online: true
                     on: false
                     brightness: 50
+                    temperature: 2700
                     busy: false
                 }
                 ListElement {
@@ -29,6 +30,7 @@ TestCase {
                     online: true
                     on: false
                     brightness: 50
+                    temperature: 2700
                     busy: false
                 }
             }
@@ -65,5 +67,15 @@ TestCase {
         compare(label.text, "Updating…")
         panel.busy = false
         compare(label.text, "Offline")
+    }
+
+    function test_temperature_expansion_is_exclusive() {
+        const panel = createTemporaryObject(fullComponent, testCase)
+        panel.toggleTemperatureExpansion("aabbccddeeff")
+        compare(panel.expandedTempMac, "aabbccddeeff")
+        panel.toggleTemperatureExpansion("112233445566")
+        compare(panel.expandedTempMac, "112233445566")
+        panel.toggleTemperatureExpansion("112233445566")
+        compare(panel.expandedTempMac, "")
     }
 }
