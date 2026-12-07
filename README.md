@@ -21,10 +21,14 @@ process is left behind afterwards.
 
 ## Installation
 
-Install the release `.plasmoid` from **Add Widgets → Get New → Install Widget
-From Local File**. The widget includes the Python helper.
+Install NeiWiz from the KDE Store: open the widget explorer (right-click the
+desktop or the system tray and choose **Add or Manage Widgets**), pick
+**Get New Widgets → Download New Plasma Widgets**, search for NeiWiz and
+install it. The widget includes the Python helper.
 
-From a checkout, you can build and install the same package with:
+Alternatively, install the `.plasmoid` from the
+[GitHub releases](https://github.com/Neikon/neiwiz/releases) with **Install
+Widget From Local File**, or build and install the current checkout:
 
 ```bash
 ./install.sh
