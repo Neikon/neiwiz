@@ -86,15 +86,29 @@ TestCase {
 
     function test_temperature_slider_commits_on_release() {
         const row = createTemporaryObject(rowComponent, testCase,
-            {temperature: 2700, temperatureExpanded: true, isOn: true})
+            {temperature: 2700, temperatureExpanded: true, isOn: true, width: 400})
         const slider = findChild(row, "temperatureSlider")
         verify(slider)
+        verify(slider.visible)
         const spy = temperatureSpyComponent.createObject(testCase, {target: row})
-        slider.value = 4000
-        slider.moved()
+        mousePress(slider, slider.width * 0.2, slider.height / 2)
+        verify(slider.pressed)
+        mouseMove(slider, slider.width * 0.6, slider.height / 2)
+        mouseMove(slider, slider.width * 0.9, slider.height / 2)
+        compare(spy.count, 0)
+        mouseRelease(slider, slider.width * 0.9, slider.height / 2)
         compare(spy.count, 1)
         compare(spy.signalArguments[0][0], 3)
-        compare(spy.signalArguments[0][1], 4000)
+        verify(spy.signalArguments[0][1] > 2700)
+    }
+
+    function test_temperature_unchanged_value_sends_nothing() {
+        const row = createTemporaryObject(rowComponent, testCase,
+            {temperature: 2700, temperatureExpanded: true, isOn: true})
+        const spy = temperatureSpyComponent.createObject(testCase, {target: row})
+        row.commitTemperature()
+        row.commitPreset(2700)
+        compare(spy.count, 0)
     }
 
     function test_temperature_preset_commits_once() {
